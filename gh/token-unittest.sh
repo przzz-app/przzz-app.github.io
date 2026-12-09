@@ -215,9 +215,16 @@ case "\$1 \${2:-}" in
     "auth status") [ -f "\$S/signed_in" ] ;;
     "auth token") [ -f "\$S/signed_in" ] && [ ! -f "\$S/no_token" ] && printf '$TOKEN\n' ;;
     "auth login") [ -t 0 ] && echo "login stdin: terminal" >>"\$L" || echo "login stdin: not a terminal" >>"\$L"
-                  [ -f "\$S/login_fails" ] && exit 1; touch "\$S/signed_in" ;;
+                  [ -f "\$S/login_fails" ] && { echo "error connecting to github.com" >&2; exit 1; }
+                  echo "! One-time code (AB12-CD34) copied to clipboard"
+                  echo "Open this URL to continue in your web browser: https://github.com/login/device"
+                  echo \$\$ >"\$S/login_pid"
+                  if [ -f "\$S/login_waits" ]; then sleep 30; fi
+                  touch "\$S/signed_in" ;;
     "auth logout") [ -f "\$S/logout_fails" ] && exit 1; rm -f "\$S/signed_in" ;;
-    "auth refresh") [ -f "\$S/refresh_fails" ] && exit 1; true ;;
+    "auth refresh") [ -t 0 ] && echo "refresh stdin: terminal" >>"\$L" || echo "refresh stdin: not a terminal" >>"\$L"
+                    [ -f "\$S/refresh_fails" ] && { echo "refresh failed" >&2; exit 1; }
+                    echo "! One-time code (EF56-GH78) copied to clipboard" ;;
     "api user") [ -f "\$S/signed_in" ] && [ ! -f "\$S/api_fails" ] && echo octocat ;;
     "--version "*) echo "gh version 2.63.0 (2024-11-27)" ;;
 esac
@@ -249,12 +256,28 @@ no_gh() {
 
 # Runs token.sh with these options, typing $INPUT (default: Return) once it's waiting.
 # Hang-ups are ignored, as in a Terminal window that stays open.
+#
+# A run still going after $LIMIT seconds (default 15), waiting at a prompt no input
+# answered, is stopped, with "timeout" as its status, so one test can't hang the rest.
 run() {
-    local input="${INPUT:-\n}"
-    (sleep 0.5; printf "$input"; sleep 1) |
+    local input="${INPUT-\n}" limit="${LIMIT:-15}" pid waited=0
+    (sleep "${DELAY:-0.5}"; printf "$input"; sleep 1) |
         script -q /dev/null env -i HOME="$ROOT/home" TERM=xterm ${COLOUR:-NO_COLOR=1} \
             PATH="$ROOT/bin:/usr/bin:/bin:/usr/sbin" \
-            /bin/bash -c 'trap "" HUP; exec /bin/bash "$0" "$@"' "$SCRIPT" "$@" >"$ROOT/out" 2>&1
+            /bin/bash -c 'trap "" HUP; exec /bin/bash "$0" "$@"' "$SCRIPT" "$@" >"$ROOT/out" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$waited" -ge $((limit * 10)) ]; then
+            pkill -f "$ROOT/" 2>/dev/null
+            kill "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null
+            echo timeout >"$ROOT/status"
+            sleep 0.3
+            return
+        fi
+        sleep 0.1; waited=$((waited + 1))
+    done
+    wait "$pid"
     echo $? >"$ROOT/status"
     sleep 0.3
 }
@@ -292,26 +315,65 @@ test_run_signed_in_doesnt_sign_in_again() {
     expect "no logout" ! logged "gh auth logout"
 }
 test_run_signed_out_signs_in_on_the_web() {
-    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
+    setup; rm "$ROOT/state/signed_in"; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
     expect "gh auth login --web" logged "gh auth login --hostname github.com --web"
     expect "then copies" copied_token
 }
+signed_out() { setup; rm "$ROOT/state/signed_in"; }
+
 test_run_sign_in_says_https_so_gh_doesnt_ask() {
-    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
     expect "--git-protocol https" logged "gh auth login --hostname github.com --web --git-protocol https"
 }
 test_run_sign_in_isnt_given_the_terminal_so_gh_asks_nothing() {
-    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
     expect "gh's input isn't a terminal" logged "login stdin: not a terminal"
 }
+test_run_sign_in_shows_the_code() {
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
+    expect "code" shows "Your one-time code: AB12-CD34"
+}
+test_run_sign_in_says_the_code_is_on_the_clipboard() {
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
+    expect "clipboard" shows "It’s on your clipboard."
+}
+test_run_sign_in_asks_before_opening_the_browser() {
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
+    expect "prompt" shows "Press Return to open GitHub in your browser"
+}
 test_run_sign_in_opens_the_device_page() {
-    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"; sleep 2
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
     expect "device page" logged "open https://github.com/login/device"
 }
-test_run_sign_in_says_where_the_code_is() {
-    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
-    expect "clipboard hint" shows "paste the code below"
+test_run_ctrl_d_at_the_browser_prompt_cancels() {
+    signed_out; INPUT='\004' run --app "$ROOT/PRzzz.app"
+    expect "cancelled" shows "Cancelled. Nothing was copied."
+    expect "no device page" ! logged "open https://github.com/login/device"
+    expect "nothing copied" nothing_copied
 }
+test_run_no_answer_leaves_it_waiting() {
+    signed_out; INPUT='' DELAY=0 LIMIT=4 run --app "$ROOT/PRzzz.app"
+    expect "nothing ran past the prompt" ! logged "open https://github.com/login/device"
+}
+test_run_sign_in_waits_for_approval() {
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
+    expect "waiting" shows "Waiting for you to approve the GitHub CLI"
+}
+test_run_sign_in_hides_ghs_own_messages() {
+    signed_out; INPUT='\n\n' run --app "$ROOT/PRzzz.app"
+    expect "gh's line not repeated" ! shows "Open this URL to continue"
+}
+test_run_sign_in_that_fails_at_once_shows_why() {
+    signed_out; touch "$ROOT/state/login_fails"; INPUT='\n' run --app "$ROOT/PRzzz.app"
+    expect "gh's error" shows "error connecting to github.com"
+    expect "no browser prompt" ! shows "Press Return to open GitHub"
+}
+test_run_ctrl_c_while_signing_in_stops_gh() {
+    signed_out; touch "$ROOT/state/login_waits"; DELAY=2 INPUT='\003' run --app "$ROOT/PRzzz.app"
+    expect "cancelled" shows "Cancelled. Nothing was copied."
+    expect "gh stopped" ! kill -0 "$(cat "$ROOT/state/login_pid")" 2>/dev/null
+}
+
 test_run_failed_login_copies_nothing() {
     setup; rm "$ROOT/state/signed_in"; touch "$ROOT/state/login_fails"
     INPUT='\n\n' run --app "$ROOT/PRzzz.app"
@@ -334,38 +396,55 @@ test_run_no_token_copies_nothing() {
     expect "nothing copied" nothing_copied
 }
 
-test_run_sso_opens_the_organisation() { setup; INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "SSO page" logged "open https://github.com/orgs/acme/sso"; }
-test_run_sso_refreshes_the_token() { setup; INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "gh auth refresh" logged "gh auth refresh --hostname github.com"; }
+test_run_sso_opens_the_organisation() { setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "SSO page" logged "open https://github.com/orgs/acme/sso"; }
+test_run_sso_refreshes_the_token() { setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "gh auth refresh" logged "gh auth refresh --hostname github.com"; }
 test_run_sso_opens_the_page_before_refreshing() {
-    setup; INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"
-    expect_equal "order" "open https://github.com/orgs/acme/sso,gh auth refresh --hostname github.com" \
+    setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    expect_equal "order" "open https://github.com/orgs/acme/sso,gh auth refresh --hostname github.com,open https://github.com/login/device" \
         "$(log | grep -E '^open https|^gh auth refresh' | tr '\n' ',' | sed 's/,$//')"
 }
-test_run_sso_copies_the_new_token() { setup; INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "token copied" copied_token; }
-test_run_sso_names_the_organisation() { setup; INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "heading" shows "Sign in to acme"; }
+test_run_sso_copies_the_new_token() { setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "token copied" copied_token; }
+test_run_sso_names_the_organisation() { setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"; expect "heading" shows "Sign in to acme"; }
+test_run_sso_refresh_isnt_given_the_terminal_so_gh_asks_nothing() {
+    setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    expect "gh's input isn't a terminal" logged "refresh stdin: not a terminal"
+}
+test_run_sso_refresh_shows_the_code() {
+    setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    expect "code" shows "Your one-time code: EF56-GH78"
+}
+test_run_sso_refresh_opens_the_device_page() {
+    setup; INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    expect "device page" logged "open https://github.com/login/device"
+}
+test_run_sso_failed_refresh_shows_why() {
+    setup; touch "$ROOT/state/refresh_fails"
+    INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    expect "gh's error" shows "refresh failed"
+}
 test_run_sso_signed_out_signs_in_instead() {
     setup; rm "$ROOT/state/signed_in"
-    INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"
     expect "login" logged "gh auth login"
     expect "no refresh" ! logged "gh auth refresh"
 }
 test_run_sso_failed_refresh_copies_nothing() {
     setup; touch "$ROOT/state/refresh_fails"
-    INPUT='\n\n\n' run sso acme --app "$ROOT/PRzzz.app"
+    INPUT='\n\n' run sso acme --app "$ROOT/PRzzz.app"
     expect "says why" shows "didn’t get a new token"
     expect "nothing copied" nothing_copied
 }
 
 test_run_reset_signs_out_then_in() {
-    setup; INPUT='\n\n' run reset --app "$ROOT/PRzzz.app"
+    setup; INPUT='\n\n\n' run reset --app "$ROOT/PRzzz.app"
     expect_equal "order" "gh auth logout,gh auth login" \
         "$(log | grep -E '^gh auth (logout|login)' | cut -d' ' -f1-3 | tr '\n' ',' | sed 's/,$//')"
 }
-test_run_reset_copies_the_new_token() { setup; INPUT='\n\n' run reset --app "$ROOT/PRzzz.app"; expect "token copied" copied_token; }
-test_run_reset_mentions_single_sign_on() { setup; INPUT='\n\n' run reset --app "$ROOT/PRzzz.app"; expect "SSO reminder" shows "sign in to it in your browser first"; }
+test_run_reset_copies_the_new_token() { setup; INPUT='\n\n\n' run reset --app "$ROOT/PRzzz.app"; expect "token copied" copied_token; }
+test_run_reset_mentions_single_sign_on() { setup; INPUT='\n\n\n' run reset --app "$ROOT/PRzzz.app"; expect "SSO reminder" shows "sign in to it in your browser first"; }
 test_run_reset_signed_out_only_signs_in() {
     setup; rm "$ROOT/state/signed_in"
-    INPUT='\n\n' run reset --app "$ROOT/PRzzz.app"
+    INPUT='\n\n\n' run reset --app "$ROOT/PRzzz.app"
     expect "no logout" ! logged "gh auth logout"
     expect "login" logged "gh auth login"
 }
@@ -531,6 +610,9 @@ main() {
         current="$name"
         printf '%s\n' "$name"
         "$name"
+        if [ -n "$ROOT" ] && [ "$(cat "$ROOT/status" 2>/dev/null)" = timeout ] && [ "$name" != test_run_no_answer_leaves_it_waiting ]; then
+            fail_test "token.sh was still waiting after the time limit (stopped)"
+        fi
     done
     [ -n "$ROOT" ] && rm -rf "$ROOT"
     printf '\n%d checks passed, %d failed, %d tests skipped\n' "$passed" "$failed" "$skipped"

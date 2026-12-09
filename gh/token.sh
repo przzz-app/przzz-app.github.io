@@ -61,10 +61,10 @@ detail() { printf '  %s%s%s\n' "$dim" "$*" "$reset"; }
 command_line() { printf '  %s$ %s%s\n' "$dim" "$*" "$reset"; }
 
 # Questions are read from the terminal itself, so they work even when the script
-# arrives through a pipe.
+# arrives through a pipe. Ctrl-D (no more input) cancels, like Ctrl-C.
 wait_for_return() {
     printf '\n%s%s%s ' "$bold" "$1" "$reset"
-    read -r _ </dev/tty
+    read -r _ </dev/tty || on_interrupt
 }
 
 # Yes or no, no unless they type y.
@@ -256,17 +256,24 @@ is_signed_in() {
     gh auth status --hostname github.com >/dev/null 2>&1
 }
 
-# gh's sign-in, without its questions: its input isn't the terminal, so it doesn't ask
-# about Git (HTTPS or SSH, and whether to set Git up with your credentials; PRzzz only
-# needs the token). It shows a one-time code, copies it and waits for you to approve
-# it on GitHub, without opening the browser. So gh runs in the background, writing to
-# a file: once the code is there, it's shown here, and Return opens GitHub's page.
+# gh's sign-in, without its questions (see `approve_in_browser`).
 sign_in() {
-    local output code waited=0
     note "Signing the GitHub CLI in to GitHub."
     command_line "gh auth login --hostname github.com --web --git-protocol https"
+    approve_in_browser auth login --hostname github.com --web --git-protocol https \
+        || fail "The GitHub CLI didn’t sign in. Its messages above say why."
+}
+
+# Runs `gh "$@"` (`auth login` or `auth refresh`) with its input not the terminal, so
+# gh asks nothing about Git (HTTPS or SSH, and whether to set Git up with your
+# credentials; PRzzz only needs the token). It then shows a one-time code, copies it
+# and waits for you to approve it on GitHub, without opening the browser. So gh runs
+# in the background, writing to a file: once the code is there, it's shown here, and
+# Return opens GitHub's page. gh's own messages are shown only if it fails.
+approve_in_browser() {
+    local output code waited=0
     output="$(mktemp -t przzz-gh)"
-    gh auth login --hostname github.com --web --git-protocol https </dev/null >"$output" 2>&1 &
+    gh "$@" </dev/null >"$output" 2>&1 &
     gh_pid=$!
 
     # Its code looks like ABCD-1234.
@@ -276,7 +283,7 @@ sign_in() {
         if ! kill -0 "$gh_pid" 2>/dev/null || [ "$waited" -ge 30 ]; then
             stop_gh
             sed 's/^/  /' "$output"; rm -f "$output"
-            fail "The GitHub CLI didn’t sign in. Its messages above say why."
+            return 1
         fi
         sleep 1; waited=$((waited + 1))
     done
@@ -292,7 +299,7 @@ sign_in() {
     if ! wait "$gh_pid"; then
         gh_pid=""
         sed 's/^/  /' "$output"; rm -f "$output"
-        fail "The GitHub CLI didn’t sign in. Its messages above say why."
+        return 1
     fi
     gh_pid=""
     rm -f "$output"
@@ -318,7 +325,7 @@ sign_in_to_organisation() {
     if is_signed_in; then
         note "Getting the GitHub CLI a new token:"
         command_line "gh auth refresh --hostname github.com"
-        gh auth refresh --hostname github.com </dev/tty \
+        approve_in_browser auth refresh --hostname github.com \
             || fail "The GitHub CLI didn’t get a new token. Its messages above say why."
     else
         sign_in
