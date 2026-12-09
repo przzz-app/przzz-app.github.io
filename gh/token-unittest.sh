@@ -67,7 +67,7 @@ load_functions() {
 
 # The settings at the top of token.sh, without running anything else.
 load_settings() {
-    eval "$(grep -E '^(BUNDLE_ID|MIN_PRZZZ_VERSION|WEBSITE|HOMEBREW_INSTALL_URL|CLIPBOARD_SECONDS)=' "$SCRIPT")"
+    eval "$(grep -E '^(BUNDLE_ID|MIN_PRZZZ_VERSION|WEBSITE|HOMEBREW_INSTALL_URL|DEVICE_URL|CLIPBOARD_SECONDS)=' "$SCRIPT")"
 }
 
 at_least() { (load_functions version_at_least; version_at_least "$1" "$2"); }
@@ -151,6 +151,7 @@ test_plist_value_is_empty_without_an_app() {
 test_settings_bundle_id() { load_settings; expect_equal "bundle ID" com.sushant.przzz "$BUNDLE_ID"; }
 test_settings_minimum_version() { load_settings; expect_equal "minimum PRzzz" 1.2.0 "$MIN_PRZZZ_VERSION"; }
 test_settings_website() { load_settings; expect_equal "website" https://przzz.appzzz.site "$WEBSITE"; }
+test_settings_device_page() { load_settings; expect_equal "device page" https://github.com/login/device "$DEVICE_URL"; }
 test_settings_clipboard_minute() { load_settings; expect_equal "clipboard seconds" 60 "$CLIPBOARD_SECONDS"; }
 test_settings_homebrew_installer_is_homebrews_own() {
     load_settings
@@ -213,7 +214,8 @@ echo "gh \$*" >>"\$L"
 case "\$1 \${2:-}" in
     "auth status") [ -f "\$S/signed_in" ] ;;
     "auth token") [ -f "\$S/signed_in" ] && [ ! -f "\$S/no_token" ] && printf '$TOKEN\n' ;;
-    "auth login") [ -f "\$S/login_fails" ] && exit 1; touch "\$S/signed_in" ;;
+    "auth login") [ -t 0 ] && echo "login stdin: terminal" >>"\$L" || echo "login stdin: not a terminal" >>"\$L"
+                  [ -f "\$S/login_fails" ] && exit 1; touch "\$S/signed_in" ;;
     "auth logout") [ -f "\$S/logout_fails" ] && exit 1; rm -f "\$S/signed_in" ;;
     "auth refresh") [ -f "\$S/refresh_fails" ] && exit 1; true ;;
     "api user") [ -f "\$S/signed_in" ] && [ ! -f "\$S/api_fails" ] && echo octocat ;;
@@ -293,6 +295,22 @@ test_run_signed_out_signs_in_on_the_web() {
     setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
     expect "gh auth login --web" logged "gh auth login --hostname github.com --web"
     expect "then copies" copied_token
+}
+test_run_sign_in_says_https_so_gh_doesnt_ask() {
+    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
+    expect "--git-protocol https" logged "gh auth login --hostname github.com --web --git-protocol https"
+}
+test_run_sign_in_isnt_given_the_terminal_so_gh_asks_nothing() {
+    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
+    expect "gh's input isn't a terminal" logged "login stdin: not a terminal"
+}
+test_run_sign_in_opens_the_device_page() {
+    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"; sleep 2
+    expect "device page" logged "open https://github.com/login/device"
+}
+test_run_sign_in_says_where_the_code_is() {
+    setup; rm "$ROOT/state/signed_in"; run --app "$ROOT/PRzzz.app"
+    expect "clipboard hint" shows "paste the code below"
 }
 test_run_failed_login_copies_nothing() {
     setup; rm "$ROOT/state/signed_in"; touch "$ROOT/state/login_fails"

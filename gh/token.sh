@@ -30,6 +30,8 @@ BUNDLE_ID="com.sushant.przzz"
 MIN_PRZZZ_VERSION="1.2.0"
 WEBSITE="https://przzz.appzzz.site"
 HOMEBREW_INSTALL_URL="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+# Where the GitHub CLI's one-time code is entered.
+DEVICE_URL="https://github.com/login/device"
 # How long the token may sit on the clipboard if PRzzz never takes it (see `copy_token`).
 CLIPBOARD_SECONDS=60
 
@@ -250,10 +252,17 @@ is_signed_in() {
     gh auth status --hostname github.com >/dev/null 2>&1
 }
 
+# gh's sign-in, without its questions: its input isn't the terminal, so it doesn't ask
+# about Git (HTTPS or SSH, and whether to set Git up with your credentials; PRzzz only
+# needs the token). Then it just shows a one-time code, copies it and waits, and
+# doesn't open the browser itself, so this opens GitHub's page a moment later.
 sign_in() {
-    note "Signing the GitHub CLI in to GitHub. Follow its steps:"
-    command_line "gh auth login --hostname github.com --web"
-    gh auth login --hostname github.com --web </dev/tty \
+    note "Signing the GitHub CLI in to GitHub."
+    detail "Your browser opens GitHub’s device page: paste the code below (it’s on your"
+    detail "clipboard), then approve the GitHub CLI."
+    command_line "gh auth login --hostname github.com --web --git-protocol https"
+    (sleep 2; open "$DEVICE_URL") &
+    gh auth login --hostname github.com --web --git-protocol https </dev/null \
         || fail "The GitHub CLI didn’t sign in. Its messages above say why."
 }
 
