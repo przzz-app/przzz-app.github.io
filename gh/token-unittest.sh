@@ -32,16 +32,22 @@ current=""
 pass() { passed=$((passed + 1)); }
 
 skipped=0
+skip_reason=""
 skip() {
     skipped=$((skipped + 1))
-    printf '    – skipped: %s\n' "$1"
+    skip_reason="$1"
 }
 
+# This test's failed checks, shown under its result line.
+test_failures=""
 fail_test() {
     failed=$((failed + 1))
     failures="$failures\n  $current: $1"
-    printf '    ✗ %s\n' "$1"
+    test_failures="$test_failures\n    ✗ $1"
 }
+
+# Seconds since the epoch, to the millisecond (bash 3.2 has no $EPOCHREALTIME).
+now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 
 expect() { # description, [!] command...
     local description="$1"; shift
@@ -293,22 +299,32 @@ no_gh() {
 # Runs token.sh with these options, typing $INPUT (default: Return) once it's waiting.
 # Hang-ups are ignored, as in a Terminal window that stays open.
 #
+# The input stays open until token.sh ends: closing it is Ctrl-D, which cancels at a
+# prompt the run hasn't reached yet, and `script` itself only ends once its input does.
+# token.sh runs in place of the shell that writes its process ID, so Ctrl-C reaches it,
+# and Ctrl-C is set back to normal first: this runs in the background, and bash starts
+# background jobs with it ignored, which a script can't then trap.
+#
 # A run still going after $LIMIT seconds (default 15), waiting at a prompt no input
 # answered, is stopped, with "timeout" as its status, so one test can't hang the rest.
 run() {
     local input="${INPUT-\n}" limit="${LIMIT:-15}" pid waited=0
-    # Input stays open a while after typing: closing it is Ctrl-D, which cancels at a
-    # prompt the run hasn't reached yet. (The run doesn't wait for this to end.)
-    (sleep "${DELAY:-0.5}"; printf "$input"; sleep 10) |
+    rm -f "$ROOT/pid"
+    (
+        sleep "${DELAY:-0.5}"; printf "$input"
+        until [ -s "$ROOT/pid" ]; do sleep 0.1; done
+        while kill -0 "$(cat "$ROOT/pid")" 2>/dev/null; do sleep 0.1; done
+    ) |
         script -q /dev/null env -i HOME="$ROOT/home" TERM=xterm ${COLOUR:-NO_COLOR=1} \
             TERM_PROGRAM="${TERMINAL_APP:-}" PRZZZ_BREW_LOCATIONS="$ROOT/homebrew/bin/brew" \
-            PATH="$ROOT/bin:/usr/bin:/bin:/usr/sbin" \
-            /bin/bash -c 'trap "" HUP; exec /bin/bash "$0" "$@"' "$SCRIPT" "$@" >"$ROOT/out" 2>&1 &
+            PATH="$ROOT/bin:/usr/bin:/bin:/usr/sbin" PID_FILE="$ROOT/pid" \
+            /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV' \
+            /bin/bash -c 'trap "" HUP; echo $$ >"$PID_FILE"; exec /bin/bash "$0" "$@"' "$SCRIPT" "$@" >"$ROOT/out" 2>&1 &
     pid=$!
     while kill -0 "$pid" 2>/dev/null; do
         if [ "$waited" -ge $((limit * 10)) ]; then
             pkill -f "$ROOT/" 2>/dev/null
-            kill "$pid" 2>/dev/null
+            kill "$(cat "$ROOT/pid" 2>/dev/null)" "$pid" 2>/dev/null
             wait "$pid" 2>/dev/null
             echo timeout >"$ROOT/status"
             sleep 0.3
@@ -761,18 +777,37 @@ test_run_clipboard_job_leaves_other_copies() {
 # MARK: Running
 
 main() {
-    local filter="${1:-}" name
+    local filter="${1:-}" name started took total_started failed_before timings=""
+    if [ -t 1 ]; then green=$'\033[32m'; red=$'\033[31m'; dim=$'\033[2m'; reset=$'\033[0m'
+    else green=""; red=""; dim=""; reset=""; fi
+    total_started="$(now)"
     for name in $(declare -F | awk '{print $3}' | grep '^test_' | sort); do
         case "$name" in *"$filter"*) ;; *) continue ;; esac
         current="$name"
-        printf '%s\n' "$name"
+        test_failures=""; skip_reason=""; failed_before=$failed
+        [ -t 1 ] && printf '%s▸ %s%s' "$dim" "$name" "$reset"
+        started="$(now)"
         "$name"
         if [ -n "$ROOT" ] && [ "$(cat "$ROOT/status" 2>/dev/null)" = timeout ] && [ "$name" != test_run_no_answer_leaves_it_waiting ]; then
             fail_test "token.sh was still waiting after the time limit (stopped)"
         fi
+        took="$(awk -v a="$started" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }')"
+        timings="$timings$took $name\n"
+        [ -t 1 ] && printf '\r\033[K'
+        if [ -n "$skip_reason" ]; then
+            printf '%s– %s  skipped: %s%s\n' "$dim" "$name" "$skip_reason" "$reset"
+        elif [ "$failed" -gt "$failed_before" ]; then
+            printf '%s✗%s %s  %s%ss%s%b\n' "$red" "$reset" "$name" "$dim" "$took" "$reset" "$test_failures"
+        else
+            printf '%s✓%s %s  %s%ss%s\n' "$green" "$reset" "$name" "$dim" "$took" "$reset"
+        fi
     done
     [ -n "$ROOT" ] && rm -rf "$ROOT"
-    printf '\n%d checks passed, %d failed, %d tests skipped\n' "$passed" "$failed" "$skipped"
+
+    printf '\nSlowest:\n'
+    printf '%b' "$timings" | sort -rn | head -n 5 | sed 's/ /s  /; s/^/  /'
+    printf '\n%d checks passed, %d failed, %d tests skipped, in %ss\n' "$passed" "$failed" "$skipped" \
+        "$(awk -v a="$total_started" -v b="$(now)" 'BEGIN { printf "%.0f", b - a }')"
     if [ "$failed" -gt 0 ]; then
         printf 'Failed:%b\n' "$failures"
         exit 1
