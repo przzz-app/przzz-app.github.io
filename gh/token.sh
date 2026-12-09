@@ -40,6 +40,8 @@ mode="token"
 organisation=""
 app_path=""
 przzz_app=""
+# gh's sign-in while it waits in the background (`sign_in`).
+gh_pid=""
 
 # MARK: Output
 
@@ -81,6 +83,7 @@ ask() {
 # Something's wrong: say what, copy nothing, and offer to bring PRzzz back (once it's
 # known to be installed).
 fail() {
+    stop_gh
     printf '\n%s✗ %s%s\n' "$red" "$*" "$reset"
     if [ -n "$przzz_app" ]; then
         wait_for_return "Nothing was copied. Press Return to go back to PRzzz."
@@ -90,6 +93,7 @@ fail() {
 }
 
 on_interrupt() {
+    stop_gh
     printf '\n\n%sCancelled. Nothing was copied.%s\n' "$yellow" "$reset"
     exit 130
 }
@@ -254,16 +258,52 @@ is_signed_in() {
 
 # gh's sign-in, without its questions: its input isn't the terminal, so it doesn't ask
 # about Git (HTTPS or SSH, and whether to set Git up with your credentials; PRzzz only
-# needs the token). Then it just shows a one-time code, copies it and waits, and
-# doesn't open the browser itself, so this opens GitHub's page a moment later.
+# needs the token). It shows a one-time code, copies it and waits for you to approve
+# it on GitHub, without opening the browser. So gh runs in the background, writing to
+# a file: once the code is there, it's shown here, and Return opens GitHub's page.
 sign_in() {
+    local output code waited=0
     note "Signing the GitHub CLI in to GitHub."
-    detail "Your browser opens GitHub’s device page: paste the code below (it’s on your"
-    detail "clipboard), then approve the GitHub CLI."
     command_line "gh auth login --hostname github.com --web --git-protocol https"
-    (sleep 2; open "$DEVICE_URL") &
-    gh auth login --hostname github.com --web --git-protocol https </dev/null \
-        || fail "The GitHub CLI didn’t sign in. Its messages above say why."
+    output="$(mktemp -t przzz-gh)"
+    gh auth login --hostname github.com --web --git-protocol https </dev/null >"$output" 2>&1 &
+    gh_pid=$!
+
+    # Its code looks like ABCD-1234.
+    while :; do
+        code="$(grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' "$output" | head -n 1)"
+        [ -n "$code" ] && break
+        if ! kill -0 "$gh_pid" 2>/dev/null || [ "$waited" -ge 30 ]; then
+            stop_gh
+            sed 's/^/  /' "$output"; rm -f "$output"
+            fail "The GitHub CLI didn’t sign in. Its messages above say why."
+        fi
+        sleep 1; waited=$((waited + 1))
+    done
+
+    say ""
+    say "  Your one-time code: $bold$code$reset"
+    if grep -q "copied to clipboard" "$output"; then
+        detail "It’s on your clipboard."
+    fi
+    wait_for_return "Press Return to open GitHub in your browser, then paste the code and approve the GitHub CLI."
+    open "$DEVICE_URL"
+    note "Waiting for you to approve the GitHub CLI in your browser…"
+    if ! wait "$gh_pid"; then
+        gh_pid=""
+        sed 's/^/  /' "$output"; rm -f "$output"
+        fail "The GitHub CLI didn’t sign in. Its messages above say why."
+    fi
+    gh_pid=""
+    rm -f "$output"
+}
+
+# Stops a sign-in still waiting in the background, if there is one.
+stop_gh() {
+    if [ -n "$gh_pid" ]; then
+        kill "$gh_pid" 2>/dev/null
+        gh_pid=""
+    fi
 }
 
 # MARK: The token
