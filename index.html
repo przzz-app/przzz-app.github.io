@@ -291,6 +291,7 @@
   .checks .wf { display: block; font-size: 12px; font-weight: 600; margin-top: 2px; }
   .checks .ck { display: flex; align-items: center; gap: 6px; padding-left: 4px; font-size: 12.5px; }
   .checks .ck .ico { font-size: 12px; flex: none; }
+  .checks .ck.run { padding-left: 0; font-size: 12px; font-weight: 600; }
   .bucket code { white-space: nowrap; }
   /* Tiles size their text spans at 13px; the tag keeps its own size and colour. */
   .bucket span.protag { display: inline-block; font-size: 10px; line-height: normal; margin-top: 0; color: color-mix(in srgb, var(--pro), var(--ink) var(--ink-amt)); }
@@ -481,7 +482,7 @@
               <div class="main">
                 <div class="title">Cache avatars on disk</div>
                 <div class="meta">acme/web-app #486 · carol · 10h</div>
-                <div class="line"><span class="status" style="--s:var(--red)"><i class="ico" style="--src:url(assets/icons/undo.svg)"></i>Changes requested</span><span class="sb" title="Checks: all 8 passed"><i class="ico" style="--src:url(assets/icons/shield-check.svg); --ic:var(--success)"></i><span class="seg"><i style="--n:8; --k:var(--success)"></i></span></span><span class="sb" title="Comments: 2 unresolved, 1 resolved"><i class="ico" style="--src:url(assets/icons/comment.svg)"></i><span class="seg"><i style="--n:1; --k:var(--success)"></i><i style="--n:2; --k:var(--neutral)"></i></span></span><span class="sb" data-asked="yes" title="Approvals: 1 still required"><i class="ico" style="--src:url(assets/icons/badge-check.svg)"></i><span class="seg"><i style="--n:1; --k:var(--attention)"></i></span></span></div>
+                <div class="line"><span class="status" style="--s:var(--red)"><i class="ico" style="--src:url(assets/icons/undo.svg)"></i>Changes requested</span><span class="sb" title="Checks: all 8 passed"><i class="ico" style="--src:url(assets/icons/shield-check.svg); --ic:var(--success)"></i><span class="seg"><i style="--n:8; --k:var(--success)"></i></span></span><span class="sb" title="Comments: 2 unresolved, 1 resolved"><i class="ico" style="--src:url(assets/icons/comment.svg)"></i><span class="seg"><i style="--n:1; --k:var(--success)"></i><i style="--n:2; --k:var(--neutral)"></i></span></span><span class="sb" data-asked="yes" title="Approvals: 1 requested changes"><i class="ico" style="--src:url(assets/icons/badge-check.svg); --ic:var(--danger)"></i><span class="seg"><i style="--n:1; --k:var(--danger)"></i></span></span></div>
               </div>
               <i class="ico pop" style="--src:url(assets/icons/browsers.svg)"></i>
             </div>
@@ -506,7 +507,7 @@
                 <div class="title">Add a rate limit dashboard</div>
                 <div class="meta">acme/web-admin #71 · erin · 6h</div>
                 <div class="line"><span class="status" style="--s:var(--green)"><i class="ico" style="--src:url(assets/icons/check-circle.svg)"></i>Ready to merge</span><span class="sb" title="Checks: all 12 passed"><i class="ico" style="--src:url(assets/icons/shield-check.svg); --ic:var(--success)"></i><span class="seg"><i style="--n:12; --k:var(--success)"></i></span></span><span class="sb" title="Comments: all 2 resolved"><i class="ico" style="--src:url(assets/icons/comment.svg); --ic:var(--success)"></i><span class="seg"><i style="--n:2; --k:var(--success)"></i></span></span><span class="sb" title="Approvals: approved, 2 of 2"><i class="ico" style="--src:url(assets/icons/badge-check.svg); --ic:var(--success)"></i><span class="seg"><i style="--n:2; --k:var(--success)"></i></span></span></div>
-                <div class="ci"><div class="track"><i class="ico" style="--src:url(assets/icons/play-circle.svg)"></i><div class="bar done"><i></i></div></div><div class="label"><span>Passed · took 6m 48s</span><span>12/12 checks</span></div><template class="card"><div class="hc-head"><b>Build</b><span>Passed</span></div><div class="hc-lines"><div>Finished at 10:31 · took 6m 48s</div><div>12 of 12 checks done</div></div></template></div>
+                <div class="ci"><div class="track"><i class="ico" style="--src:url(assets/icons/play-circle.svg)"></i><div class="bar done"><i></i></div></div><div class="label"><span>Passed · took 6m 48s</span><span>12/12 checks</span></div><template class="card"><div class="hc-head"><b>Build</b><span>Passed</span></div><div class="hc-lines"><div>Finished at 10:31 · took 6m 48s</div><div>12 of 12 checks done</div></div><div class="checks"><div class="ck run"><i class="ico" style="--src:url(assets/icons/check-circle.svg); color:var(--success)" title="Passed"></i><span class="lk">CI</span></div><div class="ck run"><i class="ico" style="--src:url(assets/icons/check-circle.svg); color:var(--success)" title="Passed"></i><span class="lk">Deploy preview</span></div></div></template></div>
               </div>
               <i class="ico pop" style="--src:url(assets/icons/browsers.svg)"></i>
             </div>
@@ -649,7 +650,7 @@
       <div class="bucket" style="--t:var(--indigo)"><span class="chip"><i class="ico" style="--src:url(assets/icons/users-alt.svg)"></i></span><div><b>Needs your team's review</b><span>Requests sent to a team you're on.</span></div></div>
       <div class="bucket" style="--t:var(--mint)"><span class="chip"><i class="ico" style="--src:url(assets/icons/thumbs-up.svg)"></i></span><div><b>Approved by you</b><span>Done on your side and not merged yet.</span></div></div>
       <div class="bucket" style="--t:var(--brown)"><span class="chip"><i class="ico" style="--src:url(assets/icons/filter-list.svg)"></i></span><div><b>Custom buckets<span class="protag">PRO</span></b><span>The people you work with most, in a colour you pick, faces and all. Pick people, repositories or name patterns like <code>*-mobile</code>.</span></div></div>
-      <div class="bucket" style="--t:var(--purple)"><span class="chip"><i class="ico" style="--src:url(assets/icons/code-merge.svg)"></i></span><div><b>Merged in the last 24 hours</b><span>A victory lap, with the build and deployment each merge set off. Look back anywhere from an hour to a week.</span></div></div>
+      <div class="bucket" style="--t:var(--purple)"><span class="chip"><i class="ico" style="--src:url(assets/icons/code-merge.svg)"></i></span><div><b>Merged in the last 24 hours</b><span>A victory lap, with the build and deployment each merge set off, including PRs you merged or commented on. Look back anywhere from an hour to a week.</span></div></div>
       <div class="bucket" style="--t:var(--pink)"><span class="chip"><i class="ico" style="--src:url(assets/icons/sparkles.svg)"></i></span><div><b>While you were away<span class="protag">PRO</span></b><span>What changed while your screen was locked.</span></div></div>
       <div class="bucket" style="--t:var(--teal)"><span class="chip"><i class="ico" style="--src:url(assets/icons/world.svg)"></i></span><div><b>Other PRs in your repositories</b><span>Everything else open where you work. Folded away until you want it.</span></div></div>
     </div>
@@ -673,7 +674,7 @@
       <div>
         <span class="chip" style="--t:var(--green)"><i class="ico" style="--src:url(assets/icons/shield-check.svg)"></i></span>
         <h3>Status at a glance</h3>
-        <p>Each of your PRs gets Checks, Comments and Approvals bars, like the summary on GitHub's PR page, so a single failing check stands out. Hover one for the breakdown, with reviewers grouped by team and code owners marked.</p>
+        <p>Each of your PRs gets Checks, Comments and Approvals bars, like the summary on GitHub's PR page, so a single failing check stands out, and requested changes show in red. Hover one for the breakdown, with reviewers grouped by team and code owners marked.</p>
         <p class="fine-print">Show them on your PRs, everyone's, or nobody's in Settings.</p>
       </div>
       <div class="hovercard" role="figure" aria-label="The Approvals hover card">
@@ -696,8 +697,8 @@
         <p>See how far along each build is, for example "Running · 3m of ~7m", estimated from your last ten successful runs. The bar turns orange past the estimate and red once it's well over.</p>
         <p>When a build finishes, the bar stays: green "Passed · took 4m 12s" or red when it failed.</p>
         <p>Merging isn't the finish line. PRzzz keeps watching the build and rolling deployment your merge sets off, so you can see it go out without opening Actions. A deployment waiting for someone's approval shows in brown.</p>
-        <p>Hover the bar for the build card: when it started, when it's due, and every check that isn't done yet, grouped by workflow. Each run and job links straight to its page on GitHub.</p>
-        <p class="fine-print">Re-runs are timed from when GitHub restarted them, and re-running just a few jobs is estimated from those jobs' past times. Jobs stuck in the queue are called out.</p>
+        <p>Hover the bar for the build card: when it started, when it's due, and every check that isn't done yet, grouped by workflow. Every workflow run is listed with its result, even when it passed (a deploy after merging, say), and each run and job links straight to its page on GitHub.</p>
+        <p class="fine-print">Re-runs are timed from when GitHub restarted them, and re-running just a few jobs is estimated from those jobs' past times. Jobs stuck in the queue are called out, and jobs waiting on others count towards the total before GitHub creates them, as in "1/~3 checks".</p>
       </div>
       <div class="hovercard" role="figure" aria-label="The build card">
         <div class="hc-head"><b>Build</b><span>Running</span></div>
@@ -738,7 +739,7 @@
       <div class="feature" style="--t:var(--indigo)">
         <span class="chip"><i class="ico" style="--src:url(assets/icons/browsers.svg)"></i></span>
         <h3>Pop out, or open several</h3>
-        <p>Pin the PRs you're watching to a small panel that stays above your other apps (Pro). Option-click opens a PR in the background, so the menu stays open for the next one.</p>
+        <p>Pin the PRs you're watching to a small panel that stays above your other apps (Pro). Resize it and it scrolls; ⌘-click a section to fly all its PRs in. Switch on ⌘ in its title bar and it slides to another corner when your pointer comes near. Option-click opens a PR in the background, so the menu stays open for the next one.</p>
       </div>
       <div class="feature" style="--t:var(--purple)">
         <span class="chip"><i class="ico" style="--src:url(assets/icons/hastag.svg)"></i></span>
@@ -748,7 +749,7 @@
       <div class="feature" style="--t:var(--green)">
         <span class="chip"><i class="ico" style="--src:url(assets/icons/filter.svg)"></i></span>
         <h3>Filter by repository</h3>
-        <p>Tick <code>acme/*</code> to follow a whole organization, or use patterns like <code>acme/web-*</code>, so repositories created later match too. A Recent tag marks the ones you've worked in lately. Your own PRs can always show.</p>
+        <p>Tick <code>acme/*</code> to follow a whole organization, or use patterns like <code>acme/web-*</code>, so repositories created later match too. A Recent tag marks the ones you've worked in lately, and Select Suggested ticks them for you. Your own PRs can always show.</p>
       </div>
       <div class="feature" style="--t:var(--brown)">
         <span class="chip"><i class="ico" style="--src:url(assets/icons/users.svg)"></i></span>
@@ -758,7 +759,7 @@
       <div class="feature" style="--t:var(--blue)">
         <span class="chip"><i class="ico" style="--src:url(assets/icons/search.svg)"></i></span>
         <h3>Type to filter</h3>
-        <p>Open the menu and start typing to find a PR by title, author or label. GitHub's labels show on every row in their own colours. Open a result and the filter stays for a minute, so you can open the next.</p>
+        <p>Open the menu and start typing to find a PR by title, author, label, branch, repository, status or number. GitHub's labels show on every row in their own colours. Open a result and the filter stays for a minute, so you can open the next.</p>
       </div>
       <div class="feature" style="--t:var(--indigo)">
         <span class="chip"><i class="ico" style="--src:url(assets/icons/eye.svg)"></i></span>
@@ -814,8 +815,8 @@
     <div class="privacy">
       <div><h3>Token in the Keychain</h3><p>Your token is stored in the macOS Keychain, and it's only ever sent to GitHub.</p></div>
       <div><h3>Sandboxed</h3><p>PRzzz runs in the App Sandbox, so it can't read your files.</p></div>
-      <div><h3>Easy sign-in</h3><p>Sign in on the GitHub website with a one-time code, or in one click with the GitHub CLI you already use (PRzzz clears its token from your clipboard afterwards). A personal access token works too.</p></div>
-      <div><h3>Light on your rate limit</h3><p>PRzzz reuses PRs that haven't changed, makes a few requests at a time, and backs off when GitHub asks it to. Rate limit stats show every call and its cost.</p></div>
+      <div><h3>Easy sign-in</h3><p>Sign in on the GitHub website with a one-time code, or with the GitHub CLI you already use: paste one command into Terminal and PRzzz picks up its token, then clears it from your clipboard. A personal access token works too. PRzzz then shows each organisation it can see, and how to fix one that single sign-on hides.</p></div>
+      <div><h3>Light on your rate limit</h3><p>PRzzz reuses PRs that haven't changed, makes a few requests at a time, and backs off when GitHub asks it to. Settings › Last Sync shows what the last sync did, every call and its cost, with Sync Now.</p></div>
     </div>
     <!-- TODO: link the privacy policy once it exists, and mention the anonymous analytics and crash reports. -->
   </div>
@@ -1057,13 +1058,14 @@
           + (done ? line('check-circle', '--success', plural(done, 'resolved thread', 'resolved threads')) : '')
           + `<div class="hc-foot">${plural(Number(sb.dataset.comments || (done + open) * 2), 'comment in all', 'comments in all')}</div>`;
       }
-      const yes = c['--success'] || 0, still = c['--attention'] || 0;
-      const asked = yes > 0 || sb.dataset.asked === 'yes';
-      return head('Approvals', still === 0 ? 'Approved' : asked ? `${still} still required` : `No reviewers yet, ${still} required`)
-        + segBar([[yes, '--success'], [still, '--attention']])
+      const yes = c['--success'] || 0, still = c['--attention'] || 0, no = c['--danger'] || 0;
+      const asked = yes > 0 || no > 0 || sb.dataset.asked === 'yes';
+      return head('Approvals', no ? `${no} requested changes` : still === 0 ? 'Approved' : asked ? `${still} still required` : `No reviewers yet, ${still} required`)
+        + segBar([[yes, '--success'], [still, '--attention'], [no, '--danger']])
+        + (no ? line('undo', '--danger', `${no} requested changes`) : '')
         + (still ? line('clock', '--attention', `${still} still required`) : '')
         + (yes ? line('badge-check', '--success', plural(yes, 'approval', 'approvals')) : '')
-        + `<div class="hc-foot">${yes + still} required by the branch rules</div>`;
+        + `<div class="hc-foot">${Math.max(yes + still, no)} required by the branch rules</div>`;
     }
 
     let target = null, openTimer = null, closeTimer = null;
