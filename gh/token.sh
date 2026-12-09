@@ -30,6 +30,8 @@ BUNDLE_ID="com.sushant.przzz"
 MIN_PRZZZ_VERSION="1.2.0"
 WEBSITE="https://przzz.appzzz.site"
 HOMEBREW_INSTALL_URL="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
+# Where Homebrew's installer puts it (Apple silicon, Intel). Tests point this elsewhere.
+BREW_LOCATIONS="${PRZZZ_BREW_LOCATIONS:-/opt/homebrew/bin/brew /usr/local/bin/brew}"
 # Where the GitHub CLI's one-time code is entered.
 DEVICE_URL="https://github.com/login/device"
 # How long the token may sit on the clipboard if PRzzz never takes it (see `copy_token`).
@@ -42,6 +44,8 @@ app_path=""
 przzz_app=""
 # gh's sign-in while it waits in the background (`sign_in`).
 gh_pid=""
+# Homebrew, once found (`find_brew`).
+brew_path=""
 
 # MARK: Output
 
@@ -210,9 +214,10 @@ find_przzz() {
 # so look where its installer puts it too.
 find_brew() {
     local brew
-    for brew in "$(command -v brew 2>/dev/null)" /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    for brew in "$(command -v brew 2>/dev/null)" $BREW_LOCATIONS; do
         if [ -n "$brew" ] && [ -x "$brew" ]; then
             eval "$("$brew" shellenv)"
+            brew_path="$brew"
             return 0
         fi
     done
@@ -225,14 +230,14 @@ check_homebrew() {
         return
     fi
     warn "Homebrew isn’t installed. It installs the GitHub CLI."
-    detail "Homebrew’s own installer, from brew.sh. It asks for your Mac password:"
+    detail "Homebrew’s own installer, from brew.sh. It asks for your Mac password, and"
+    detail "installs Apple’s Command Line Tools if they’re missing:"
     command_line "/bin/bash -c \"\$(curl -fsSL $HOMEBREW_INSTALL_URL)\""
     detail "Or install the GitHub CLI yourself from https://cli.github.com, then run this again."
     if ! ask "Install Homebrew now?"; then
         fail "The GitHub CLI needs installing first. Install Homebrew or the GitHub CLI, then run this again."
     fi
-    /bin/bash -c "$(curl -fsSL "$HOMEBREW_INSTALL_URL")" </dev/tty \
-        || fail "Homebrew didn’t install. Its messages above say why."
+    install_tool "Homebrew" "/bin/bash -c \"\$(curl -fsSL $HOMEBREW_INSTALL_URL)\""
     find_brew || fail "Homebrew installed, but it can’t be found. Open a new Terminal window and run this again."
     ok "Homebrew installed"
 }
@@ -247,9 +252,140 @@ check_gh() {
     if ! ask "Install it now?"; then
         fail "PRzzz signs in with the GitHub CLI’s token, so it needs installing first."
     fi
-    brew install gh || fail "The GitHub CLI didn’t install. Homebrew’s messages above say why."
+    install_tool "the GitHub CLI" "$(printf '%q' "$brew_path") install gh"
     command -v gh >/dev/null 2>&1 || fail "The GitHub CLI installed, but it can’t be found. Open a new Terminal window and run this again."
     ok "GitHub CLI installed"
+}
+
+# MARK: Installing
+
+# Runs an install (a shell command): in a Terminal window of its own when this is
+# running in Terminal, so its long output and questions (your Mac password) stay out
+# of this window, which shows a line of dots until it's done; else right here. Fails,
+# copying nothing, if it doesn't finish.
+install_tool() {
+    local name="$1" command="$2" result=3 Name
+    # For the start of a sentence: "the GitHub CLI" becomes "The GitHub CLI".
+    Name="$(printf '%s' "${name:0:1}" | tr '[:lower:]' '[:upper:]')${name:1}"
+    if [ "${TERM_PROGRAM:-}" = "Apple_Terminal" ]; then
+        install_in_new_window "$name" "$command"
+        result=$?
+    fi
+    case "$result" in
+        0) return 0 ;;
+        1) fail "$Name didn’t install. Its messages are in the other Terminal window." ;;
+        2) fail "The other Terminal window was closed before $name finished installing." ;;
+    esac
+    # Not Terminal, or Terminal wouldn't open a window: here, then.
+    note "Installing $name:"
+    /bin/bash -c "$command" </dev/tty || fail "$Name didn’t install. Its messages above say why."
+}
+
+# AppleScript for Terminal, the script on standard input; its answer on standard output.
+terminal_script() {
+    osascript - "$@" 2>/dev/null
+}
+
+# 0 installed, 1 failed, 2 its window was closed first, 3 no window (install here).
+install_in_new_window() {
+    local name="$1" command="$2" here there runner status dots=0
+    # This window, by its terminal, to come back to.
+    here="$(terminal_script "$(tty </dev/tty 2>/dev/null)" <<'APPLESCRIPT'
+on run {myTTY}
+    tell application "Terminal"
+        repeat with w in windows
+            repeat with t in tabs of w
+                if tty of t is myTTY then return id of w
+            end repeat
+        end repeat
+    end tell
+end run
+APPLESCRIPT
+)"
+
+    runner="$(mktemp -t przzz-install)" || return 3
+    status="$(mktemp -t przzz-install-status)" || return 3
+    rm -f "$status"
+    # The new window runs this. Its exit status goes to $status, even when the window
+    # is closed partway (which hangs it up), so this side knows it's over.
+    cat >"$runner" <<RUNNER
+trap 'echo \$? >$(printf '%q' "$status")' EXIT
+trap 'exit 129' HUP INT TERM
+printf '\n\033[1mPRzzz: installing %s.\033[0m Follow its steps here.\n\n' $(printf '%q' "$name")
+$command
+result=\$?
+if [ \$result -eq 0 ]; then
+    printf '\n\033[32m✓ Done.\033[0m Back to the first window: this one closes itself.\n'
+else
+    printf '\n\033[31m✗ %s didn’t install.\033[0m The messages above say why. You can close this window.\n' $(printf '%q' "$Name")
+fi
+exit \$result
+RUNNER
+
+    there="$(terminal_script "/bin/bash $(printf '%q' "$runner")" <<'APPLESCRIPT'
+on run {theCommand}
+    tell application "Terminal"
+        do script theCommand
+        activate
+        return id of front window
+    end tell
+end run
+APPLESCRIPT
+)"
+    if [ -z "$there" ]; then
+        rm -f "$runner"
+        return 3
+    fi
+
+    note "Installing $name in a new Terminal window. Follow its steps there."
+    printf '  %sWaiting%s ' "$dim" "$reset"
+    while [ ! -s "$status" ]; do
+        sleep 1
+        dots=$((dots + 1))
+        printf '.'
+        [ $((dots % 60)) -eq 0 ] && printf '\n  '
+        # Closed some other way, before the trap could say so.
+        if [ $((dots % 5)) -eq 0 ] && [ "$(terminal_script "$there" <<'APPLESCRIPT'
+on run {windowID}
+    tell application "Terminal" to return exists window id (windowID as integer)
+end run
+APPLESCRIPT
+)" = "false" ] && [ ! -s "$status" ]; then
+            printf '\n'
+            rm -f "$runner"
+            come_back "$here"
+            return 2
+        fi
+    done
+    printf '\n'
+    rm -f "$runner"
+
+    case "$(cat "$status")" in
+        0)
+            terminal_script "$there" >/dev/null <<'APPLESCRIPT'
+on run {windowID}
+    tell application "Terminal" to close window id (windowID as integer)
+end run
+APPLESCRIPT
+            rm -f "$status"; come_back "$here"; return 0 ;;
+        129)
+            rm -f "$status"; come_back "$here"; return 2 ;;
+        *)
+            rm -f "$status"; come_back "$here"; return 1 ;;
+    esac
+}
+
+# Brings this window back to the front.
+come_back() {
+    [ -n "$1" ] || return 0
+    terminal_script "$1" >/dev/null <<'APPLESCRIPT'
+on run {windowID}
+    tell application "Terminal"
+        set index of window id (windowID as integer) to 1
+        activate
+    end tell
+end run
+APPLESCRIPT
 }
 
 is_signed_in() {
@@ -281,6 +417,9 @@ approve_in_browser() {
         code="$(grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' "$output" | head -n 1)"
         [ -n "$code" ] && break
         if ! kill -0 "$gh_pid" 2>/dev/null || [ "$waited" -ge 30 ]; then
+            # It may have written the code just before it finished.
+            code="$(grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' "$output" | head -n 1)"
+            [ -n "$code" ] && break
             stop_gh
             sed 's/^/  /' "$output"; rm -f "$output"
             return 1

@@ -67,7 +67,7 @@ load_functions() {
 
 # The settings at the top of token.sh, without running anything else.
 load_settings() {
-    eval "$(grep -E '^(BUNDLE_ID|MIN_PRZZZ_VERSION|WEBSITE|HOMEBREW_INSTALL_URL|DEVICE_URL|CLIPBOARD_SECONDS)=' "$SCRIPT")"
+    eval "$(grep -E '^(BUNDLE_ID|MIN_PRZZZ_VERSION|WEBSITE|HOMEBREW_INSTALL_URL|BREW_LOCATIONS|DEVICE_URL|CLIPBOARD_SECONDS)=' "$SCRIPT")"
 }
 
 at_least() { (load_functions version_at_least; version_at_least "$1" "$2"); }
@@ -152,6 +152,10 @@ test_settings_bundle_id() { load_settings; expect_equal "bundle ID" com.sushant.
 test_settings_minimum_version() { load_settings; expect_equal "minimum PRzzz" 1.2.0 "$MIN_PRZZZ_VERSION"; }
 test_settings_website() { load_settings; expect_equal "website" https://przzz.appzzz.site "$WEBSITE"; }
 test_settings_device_page() { load_settings; expect_equal "device page" https://github.com/login/device "$DEVICE_URL"; }
+test_settings_homebrew_locations() {
+    load_settings
+    expect_equal "where Homebrew goes" "/opt/homebrew/bin/brew /usr/local/bin/brew" "$BREW_LOCATIONS"
+}
 test_settings_clipboard_minute() { load_settings; expect_equal "clipboard seconds" 60 "$CLIPBOARD_SECONDS"; }
 test_settings_homebrew_installer_is_homebrews_own() {
     load_settings
@@ -245,8 +249,40 @@ EOF
     fake nohup "echo \"nohup \$*\" >>\"$ROOT/log\"; [ -f \"$ROOT/state/run_nohup\" ] || exit 0; exec /usr/bin/nohup \"\$@\""
     # The clipboard job counts with seq: two seconds instead of sixty.
     fake seq 'echo 1; echo 2'
+    # Homebrew's installer: puts brew where the script looks (PRZZZ_BREW_LOCATIONS).
+    write_fake curl <<EOF
+echo "curl \$*" >>"$ROOT/log"
+cat <<'INSTALLER'
+echo "fake homebrew installer"
+echo "homebrew installer ran" >>"$ROOT/log"
+[ -f "$ROOT/state/brew_installer_fails" ] && exit 1
+mkdir -p "$ROOT/homebrew/bin"
+cp "$ROOT/state/brew" "$ROOT/homebrew/bin/brew"
+INSTALLER
+EOF
+    # Terminal, through AppleScript: a "window" runs its command in the background,
+    # its output going to \$ROOT/window.
+    write_fake osascript <<EOF
+S="$ROOT/state"; L="$ROOT/log"
+script="\$(cat)"; shift
+case "\$script" in
+    *"tty of t"*) echo 100 ;;
+    *"do script"*)
+        [ -f "\$S/no_window" ] && exit 1
+        echo "osascript new window: \$1" >>"\$L"
+        [ -f "\$S/window_closed" ] || { /bin/bash -c "\$1" </dev/null >>"$ROOT/window" 2>&1 & }
+        echo 200 ;;
+    *"exists window"*) if [ -f "\$S/window_closed" ]; then echo false; else echo true; fi ;;
+    *"close window"*) echo "osascript close window \$1" >>"\$L" ;;
+    *"set index"*) echo "osascript come back to window \$1" >>"\$L" ;;
+esac
+EOF
     # Spotlight finds nothing unless told to.
     fake mdfind "cat \"$ROOT/state/mdfind\" 2>/dev/null; true"
+}
+
+no_brew() {
+    mv "$ROOT/bin/brew" "$ROOT/state/brew"
 }
 
 no_gh() {
@@ -261,8 +297,11 @@ no_gh() {
 # answered, is stopped, with "timeout" as its status, so one test can't hang the rest.
 run() {
     local input="${INPUT-\n}" limit="${LIMIT:-15}" pid waited=0
-    (sleep "${DELAY:-0.5}"; printf "$input"; sleep 1) |
+    # Input stays open a while after typing: closing it is Ctrl-D, which cancels at a
+    # prompt the run hasn't reached yet. (The run doesn't wait for this to end.)
+    (sleep "${DELAY:-0.5}"; printf "$input"; sleep 10) |
         script -q /dev/null env -i HOME="$ROOT/home" TERM=xterm ${COLOUR:-NO_COLOR=1} \
+            TERM_PROGRAM="${TERMINAL_APP:-}" PRZZZ_BREW_LOCATIONS="$ROOT/homebrew/bin/brew" \
             PATH="$ROOT/bin:/usr/bin:/bin:/usr/sbin" \
             /bin/bash -c 'trap "" HUP; exec /bin/bash "$0" "$@"' "$SCRIPT" "$@" >"$ROOT/out" 2>&1 &
     pid=$!
@@ -545,6 +584,124 @@ test_run_no_gh_failed_install() {
     INPUT='y\n\n' run --app "$ROOT/PRzzz.app"
     expect "says why" shows "didn’t install"
     expect "nothing copied" nothing_copied
+}
+
+# Homebrew missing. In Terminal (TERMINAL_APP=Apple_Terminal) installs get a window of
+# their own; elsewhere they run in the same window.
+in_terminal() { TERMINAL_APP=Apple_Terminal "$@"; }
+window() { tr -d '\r' <"$ROOT/window" 2>/dev/null; }
+
+test_run_no_brew_offers_to_install_it() { setup; no_brew; INPUT='n\n\n' run --app "$ROOT/PRzzz.app"; expect "offer" shows "Install Homebrew now? [y/N]"; }
+test_run_no_brew_mentions_the_command_line_tools() { setup; no_brew; INPUT='n\n\n' run --app "$ROOT/PRzzz.app"; expect "CLT" shows "Command Line Tools"; }
+test_run_no_brew_shows_homebrews_command() {
+    setup; no_brew; INPUT='n\n\n' run --app "$ROOT/PRzzz.app"
+    expect "installer command" shows "\$ /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
+}
+test_run_no_brew_declined() {
+    setup; no_brew; INPUT='n\n\n' run --app "$ROOT/PRzzz.app"
+    expect "says why" shows "The GitHub CLI needs installing first."
+    expect "nothing downloaded" ! logged "curl "
+    expect "nothing copied" nothing_copied
+    expect "back to PRzzz" app_opened
+    expect_equal "exit status" 1 "$(status)"
+}
+test_run_no_brew_yes_installs_it_here() {
+    setup; no_brew; INPUT='y\n\n' run --app "$ROOT/PRzzz.app"
+    expect "installer ran" logged "homebrew installer ran"
+    expect "its output here" shows "fake homebrew installer"
+    expect "installed" shows "✓ Homebrew installed"
+    expect "then copies" copied_token
+}
+test_run_no_brew_install_here_doesnt_open_a_window() {
+    setup; no_brew; INPUT='y\n\n' run --app "$ROOT/PRzzz.app"
+    expect "no window" ! logged "osascript new window"
+}
+test_run_no_brew_failed_install_here() {
+    setup; no_brew; touch "$ROOT/state/brew_installer_fails"
+    INPUT='y\n\n' run --app "$ROOT/PRzzz.app"
+    expect "says why" shows "Homebrew didn’t install. Its messages above say why."
+    expect "nothing copied" nothing_copied
+}
+test_run_terminal_installs_homebrew_in_a_new_window() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "new window" logged "osascript new window: /bin/bash "
+    expect "installer ran" logged "homebrew installer ran"
+}
+test_run_terminal_says_where_the_install_is() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "message" shows "Installing Homebrew in a new Terminal window. Follow its steps there."
+}
+test_run_terminal_shows_dots_while_waiting() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    # (The pseudo-terminal may echo control characters between them.)
+    expect "Waiting, then dots" grep -qE 'Waiting .*\.' "$ROOT/out"
+}
+test_run_terminal_keeps_the_installers_output_in_its_window() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "not in the first window" ! shows "fake homebrew installer"
+    expect "in the new one" window_has "fake homebrew installer"
+}
+window_has() { window | grep -qF -- "$1"; }
+test_run_terminal_window_says_what_its_installing() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "heading" window_has "PRzzz: installing Homebrew."
+}
+test_run_terminal_closes_the_window_when_done() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "closed" logged "osascript close window 200"
+}
+test_run_terminal_comes_back_to_the_first_window() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "came back" logged "osascript come back to window 100"
+}
+test_run_terminal_carries_on_after_installing() {
+    setup; no_brew; INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "installed" shows "✓ Homebrew installed"
+    expect "then copies" copied_token
+}
+test_run_terminal_failed_install() {
+    setup; no_brew; touch "$ROOT/state/brew_installer_fails"
+    INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "says where" shows "Homebrew didn’t install. Its messages are in the other Terminal window."
+    expect "nothing copied" nothing_copied
+}
+test_run_terminal_failed_install_leaves_its_window_open() {
+    setup; no_brew; touch "$ROOT/state/brew_installer_fails"
+    INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "not closed" ! logged "osascript close window"
+    expect "came back" logged "osascript come back to window 100"
+    expect "window says so" window_has "Homebrew didn’t install."
+}
+test_run_terminal_window_closed_before_it_finished() {
+    setup; no_brew; touch "$ROOT/state/window_closed"
+    INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "says so" shows "The other Terminal window was closed before Homebrew finished installing."
+    expect "nothing copied" nothing_copied
+}
+test_run_terminal_without_a_window_installs_here() {
+    setup; no_brew; touch "$ROOT/state/no_window"
+    INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "here" shows "Installing Homebrew:"
+    expect "installer ran" logged "homebrew installer ran"
+    expect "then copies" copied_token
+}
+test_run_terminal_installs_gh_in_a_new_window() {
+    setup; no_gh; touch "$ROOT/state/brew_installs_gh"
+    INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "says so" shows "Installing the GitHub CLI in a new Terminal window."
+    expect "brew install gh" logged "brew install gh"
+    expect "installed" shows "✓ GitHub CLI installed"
+}
+test_run_terminal_failed_gh_install() {
+    setup; no_gh; touch "$ROOT/state/brew_install_fails"
+    INPUT='y\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect "says where" shows "The GitHub CLI didn’t install. Its messages are in the other Terminal window."
+}
+test_run_terminal_installs_homebrew_then_gh() {
+    setup; no_brew; no_gh; touch "$ROOT/state/brew_installs_gh"
+    INPUT='y\ny\n\n' in_terminal run --app "$ROOT/PRzzz.app"
+    expect_equal "two windows" 2 "$(log | grep -c 'osascript new window')"
+    expect "then copies" copied_token
 }
 
 test_run_not_a_mac() {
