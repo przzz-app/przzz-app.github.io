@@ -1,0 +1,29 @@
+# Runs gh/token-unittest.sh, the tests for gh/token.sh (PRzzz's GitHub CLI sign-in
+# script), on every push and pull request. macOS, as the script and its tests use
+# macOS's own tools (bash 3.2, script, PlistBuddy, pbcopy). Nothing real is
+# installed or signed in: the tests use fakes.
+name: Token script tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Each macOS GitHub offers that PRzzz supports (15 and later). Add macos-27 once
+    # GitHub has it: https://github.com/actions/runner-images
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the tests
+        run: bash gh/token-unittest.sh
