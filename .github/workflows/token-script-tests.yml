@@ -12,15 +12,17 @@
 #   so it goes as far as gh's one-time code, then presses Ctrl-C: checking the Mac,
 #   PRzzz (a stand-in: the script only reads its Info.plist), Homebrew and gh are
 #   found, gh starts signing in and shows its code, and Ctrl-C cancels cleanly.
-#   Alongside the tests, on main only (pushing main publishes the site, which it
-#   waits for), not for pull requests or other branches, which aren't published.
+#   After GitHub Pages has published the site (its page_build event, after each
+#   push to main), so it runs the script just published.
 #
-# Both every morning too (to catch Homebrew, gh or macOS changing), and by hand.
+# Both every morning too (to catch Homebrew, gh or macOS changing), and by hand. A
+# push and the publish after it are two runs of this workflow: tests, then live.
 name: Token script tests
 
 on:
   push:
   pull_request:
+  page_build:
   schedule:
     - cron: "0 20 * * *" # 07:00 in Sydney (summer time)
   workflow_dispatch:
@@ -30,6 +32,7 @@ permissions:
 
 jobs:
   test:
+    if: github.event_name != 'page_build'
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +46,7 @@ jobs:
         run: bash gh/token-unittest.sh
 
   live:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/main' && contains(fromJSON('["page_build", "schedule", "workflow_dispatch"]'), github.event_name)
     strategy:
       fail-fast: false
       matrix:
