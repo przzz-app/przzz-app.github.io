@@ -1,12 +1,28 @@
-# Runs gh/token-unittest.sh, the tests for gh/token.sh (PRzzz's GitHub CLI sign-in
-# script), on every push and pull request. macOS, as the script and its tests use
-# macOS's own tools (bash 3.2, script, PlistBuddy, pbcopy). Nothing real is
-# installed or signed in: the tests use fakes.
+# The tests for gh/token.sh, PRzzz's GitHub CLI sign-in script, on each macOS GitHub
+# offers that PRzzz supports (15 and later; add macos-27 once GitHub has it:
+# https://github.com/actions/runner-images). macOS, as the script and its tests use
+# macOS's own tools (bash 3.2, script, PlistBuddy, pbcopy).
+#
+# - test: gh/token-unittest.sh, with fakes: nothing real is installed or signed in.
+#   On every push and pull request.
+# - live: the published script, run the way PRzzz shows it,
+#     /bin/bash -c "$(curl -fsSL https://przzz.appzzz.site/gh/token.sh)"
+#   with GitHub's own Homebrew and GitHub CLI, so a change on their side (a new
+#   question from gh, say) shows up here. Nobody can approve a sign-in on a runner,
+#   so it goes as far as gh's one-time code, then presses Ctrl-C: checking the Mac,
+#   PRzzz (a stand-in: the script only reads its Info.plist), Homebrew and gh are
+#   found, gh starts signing in and shows its code, and Ctrl-C cancels cleanly.
+#   Alongside the tests, on main only (pushing main publishes the site, which it
+#   waits for), not for pull requests or other branches, which aren't published.
+#
+# Both every morning too (to catch Homebrew, gh or macOS changing), and by hand.
 name: Token script tests
 
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "0 20 * * *" # 07:00 in Sydney (summer time)
   workflow_dispatch:
 
 permissions:
@@ -14,16 +30,91 @@ permissions:
 
 jobs:
   test:
-    # Each macOS GitHub offers that PRzzz supports (15 and later). Add macos-27 once
-    # GitHub has it: https://github.com/actions/runner-images
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, macos-26]
-    name: ${{ matrix.os }}
+    name: Tests, ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Run the tests
         run: bash gh/token-unittest.sh
+
+  live:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    name: Live script, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The website serves this commit's script
+        run: |
+          # Pages can take a few minutes to publish.
+          for attempt in $(seq 20); do
+            curl -fsSL https://przzz.appzzz.site/gh/token.sh -o live.sh && cmp -s live.sh gh/token.sh && exit 0
+            echo "Not this commit's script yet ($attempt); waiting."
+            sleep 15
+          done
+          diff gh/token.sh live.sh
+          exit 1
+
+      - name: A stand-in PRzzz 1.2.0
+        run: |
+          mkdir -p ~/Applications/PRzzz.app/Contents
+          /usr/libexec/PlistBuddy \
+            -c "Add :CFBundleIdentifier string com.sushant.przzz" \
+            -c "Add :CFBundleShortVersionString string 1.2.0" \
+            ~/Applications/PRzzz.app/Contents/Info.plist
+
+      - name: Run the command until gh's one-time code, then Ctrl-C
+        env:
+          # gh signed out: a config of its own, and no token from the environment.
+          GH_CONFIG_DIR: ${{ runner.temp }}/gh
+          GH_TOKEN: ""
+          GITHUB_TOKEN: ""
+          NO_COLOR: "1"
+        run: |
+          out="$RUNNER_TEMP/out"
+          : >"$out"
+          # Ctrl-C once the script asks to open the browser (or after 90 s), through a
+          # pseudo-terminal (`script`), as the script reads answers from /dev/tty.
+          (
+            for _ in $(seq 180); do
+              grep -q "Press Return to open GitHub" "$out" && break
+              sleep 0.5
+            done
+            printf '\003'
+            sleep 5
+          ) | script -q -F "$out" /bin/bash -c '/bin/bash -c "$(curl -fsSL https://przzz.appzzz.site/gh/token.sh)"' >/dev/null 2>&1 || true
+
+          tr -d '\r' <"$out" | tee "$RUNNER_TEMP/clean"
+          echo
+          failed=0
+          check() {
+            if grep -qE -- "$2" "$RUNNER_TEMP/clean"; then echo "✓ $1"; else echo "✗ $1"; failed=1; fi
+          }
+          check "on a Mac" "✓ macOS [0-9]"
+          check "PRzzz found" "✓ PRzzz 1\.2\.0"
+          check "Homebrew found" "✓ Homebrew [0-9]"
+          check "gh found" "✓ GitHub CLI [0-9]"
+          check "gh starts signing in" "Signing the GitHub CLI in to GitHub"
+          check "its one-time code is shown" "Your one-time code: [A-Z0-9]{4}-[A-Z0-9]{4}"
+          check "it asks before opening the browser" "Press Return to open GitHub in your browser"
+          check "Ctrl-C cancels" "Cancelled\. Nothing was copied\."
+          if grep -qE "^\? " "$RUNNER_TEMP/clean"; then
+            echo "✗ gh asked a question (it shouldn't ask any):"; grep -E "^\? " "$RUNNER_TEMP/clean"; failed=1
+          fi
+          sleep 2
+          if pgrep -fl "gh auth login"; then
+            echo "✗ gh's sign-in is still running after Ctrl-C"; failed=1
+          else
+            echo "✓ gh's sign-in stopped"
+          fi
+          exit $failed
